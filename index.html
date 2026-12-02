@@ -404,8 +404,54 @@ function listaVista(){const ms=filtrar(movsDe(ped().id)).sort((a,b)=>a.fecha<b.f
 
 /* ================= Totales ================= */
 function vTotalesTab(){
-  const sub=`<div class="seg" style="margin-bottom:12px"><button data-a="ts" data-v="mes" class="${TS==='mes'?'on':''}">Por mes</button><button data-a="ts" data-v="todo" class="${TS==='todo'?'on':''}">Todos los pedidos</button></div>`;
-  return sub+(TS==='mes'?vMes():vTodo());
+  const sub=`<div class="seg" style="margin-bottom:12px"><button data-a="ts" data-v="mes" class="${TS==='mes'?'on':''}">Por mes</button><button data-a="ts" data-v="todo" class="${TS==='todo'?'on':''}">Todos los pedidos</button><button data-a="ts" data-v="igv" class="${TS==='igv'?'on':''}">IGV del mes</button></div>`;
+  return sub+(TS==='mes'?vMes():TS==='igv'?vIgv():vTodo());
+}
+/* ===== IGV del mes: cuánto comprar con factura para pagar menos IGV ===== */
+function igvDatos(mes){
+  const iva=1+S.igv/100,aj=(S.igvAj&&S.igvAj[mes])||{};
+  const peds=S.pedidos.filter(p=>(p.fecha||'').startsWith(mes)).map(p=>{const real=num(p.venta)>0,v=real?num(p.venta):(p.cerrado?0:r2(proy(p).venta*iva));return {p,v,real,detr:v*num(p.detr)/100};}).filter(x=>x.v>0);
+  const ventas=sum(peds.map(x=>x.v))+num(aj.ventas),detr=sum(peds.map(x=>x.detr));
+  const compras=sum(S.movs.filter(m=>m.tipo==='gasto'&&m.factura&&m.fecha.startsWith(mes)).map(m=>m.monto));
+  const igvV=ventas-ventas/iva,igvC=compras-compras/iva;
+  let nec=0,comp=0;
+  S.pedidos.filter(p=>!p.cerrado&&p.lineas.length).forEach(p=>{
+    const r=proy(p);nec+=(sum(r.ls.map(x=>x.c.costoBrutoT-x.c.paulT)))*(p.costoConIgv===false?iva:1);
+    comp+=sum(movsDe(p.id).filter(m=>m.tipo==='gasto'&&S.directos.includes(m.cat)&&m.cat!=='Paul'&&m.cat!=='Mano de obra').map(m=>m.monto));});
+  return {iva,peds,ventas,detr,compras,igvV,igvC,nec:r2(nec),comp:r2(comp),falta:r2(Math.max(0,nec-comp)),aj};
+}
+function igvRes(mes){
+  const d=igvDatos(mes),t=S.igv/100,plan=num(d.aj.plan),igvP=plan/d.iva*t;
+  const pend=d.igvV-d.igvC-d.detr,tras=pend-igvP;
+  const needCon=Math.max(0,pend)/t*d.iva;
+  const alcanza=needCon<=d.falta+0.005;
+  return `<div class="card"><div class="sum-line"><span>IGV de tus ventas (débito)</span><b>${money(d.igvV)}</b></div>
+    <div class="sum-line"><span>− IGV de tus compras con factura (crédito)</span><b>${money(d.igvC)}</b></div>
+    <div class="sum-line"><span>− Detracción depositada (la usas para pagar impuestos)</span><b>${money(d.detr)}</b></div>
+    <div class="sum-line tot"><span>IGV que te toca pagar hoy</span><b class="${pend>0?'neg':'pos'}">${money(Math.max(0,pend))}</b></div>
+    ${pend<0?`<div class="mut" style="margin-top:6px">Ya tienes ${money(-pend)} de crédito a favor; pasa al mes siguiente.</div>`:''}</div>
+  ${pend>0?`<div class="card"><div class="sum-line tot"><span>Para dejarlo en cero necesitas comprar</span><b>${money(needCon)}</b></div>
+    <div class="mut">en materiales <b>con factura</b> (monto con IGV, a nombre de tu RUC) antes de que cierre el mes.</div>
+    <div class="mut" style="margin-top:8px">Material que aún necesitan tus pedidos abiertos (según las tablas): <b>${money(d.falta)}</b> (necesitan ${money(d.nec)}, ya compraste ${money(d.comp)}).</div>
+    <div class="mut" style="margin-top:6px">${d.falta<=0?'Tus pedidos abiertos ya tienen su material comprado: comprar más sería adelantar stock.':alcanza?'✔ Con el material que igual vas a necesitar alcanza para dejar el IGV en cero.':'Con el material que necesitas solo bajarías el IGV hasta '+money(Math.max(0,pend-d.falta/d.iva*t))+'. Pasarte de eso sería comprar de más.'}</div></div>`:''}
+  <label class="f">Simulador: ¿cuánto planeas comprar con factura? (con IGV)</label>
+  <input id="igvPlan" data-ig="plan" inputmode="decimal" placeholder="0.00" value="${d.aj.plan||''}">
+  <div class="card" style="margin-top:8px"><div class="sum-line"><span>IGV que te daría esa compra</span><b>${money(igvP)}</b></div>
+    <div class="sum-line tot"><span>${tras>0?'IGV a pagar después':'Crédito a favor que pasa al mes siguiente'}</span><b class="${tras>0?'neg':'pos'}">${money(Math.abs(tras))}</b></div>
+    ${plan>0&&pend>0?`<div class="mut" style="margin-top:6px">Pagas ${money(Math.min(igvP,Math.max(0,pend)))} menos a SUNAT.</div>`:''}</div>`;
+}
+function vIgv(){
+  const [y,mo]=mesSel.split('-').map(Number),d=igvDatos(mesSel);
+  return `<div class="row" style="margin-bottom:12px"><button class="btn sec sm" data-a="mesMov" data-v="-1" style="flex:0 0 52px">‹</button><div style="text-align:center;font-weight:700;font-size:18px;text-transform:capitalize">${MESES[mo-1]} ${y}</div><button class="btn sec sm" data-a="mesMov" data-v="1" style="flex:0 0 52px">›</button></div>
+  <div class="intro">Calcula el IGV del mes: lo que cobras en ventas menos lo que ya pagaste en compras con factura. Si te toca pagar mucho, comprar material <b>que igual vas a usar</b> con factura lo reduce.</div>
+  <h2>Ventas del mes (con IGV)</h2>
+  <div class="card">${d.peds.length?d.peds.map(x=>`<div class="sum-line"><span>${esc(x.p.nombre)}${x.real?'':' <small class="mut">(proyectada)</small>'}</span><b>${money(x.v)}</b></div>`).join(''):'<div class="mut">Ningún pedido de este mes tiene venta.</div>'}
+    <label class="f">Otras ventas facturadas del mes (con IGV, opcional)</label><input data-ig="ventas" inputmode="decimal" placeholder="0.00" value="${d.aj.ventas||''}">
+    <div class="sum-line tot" style="margin-top:8px"><span>Total ventas</span><b>${money(d.ventas)}</b></div></div>
+  <h2>Compras con factura del mes</h2>
+  <div class="card"><div class="sum-line tot"><span>Ya anotadas con factura</span><b>${money(d.compras)}</b></div><div class="mut">Sale de los gastos que marcaste «con factura» en este mes.</div></div>
+  <h2>Resultado</h2><div id="igvRes">${igvRes(mesSel)}</div>
+  <div class="intro" style="margin-top:12px">Ojo: no es un ahorro neto. Pagas menos IGV a SUNAT pero más al proveedor, porque el IGV de la compra también sale de tu bolsillo. Sirve para no desembolsar de golpe y para no comprar luego sin factura. El IR (${S.ir}% de la venta) no cambia. Es un estimado: confirma con tu contador.</div>`;
 }
 function vMes(){
   const [y,mo]=mesSel.split('-').map(Number),ms=S.movs.filter(m=>m.fecha.startsWith(mesSel)),c=calc(ms);
@@ -636,6 +682,8 @@ document.addEventListener('input',e=>{
   if(t.dataset.a==='buscar'){qry=t.value;document.getElementById('lista').innerHTML=listaVista();}
   if(t.dataset.p&&t.type!=='checkbox'){const p=ped(),k=t.dataset.p,v=t.value.trim();p[k]=v===''?(k==='comprasFact'?null:0):(num(v));save();clearTimeout(window._rp);
     window._rp=setTimeout(()=>{render();const n=document.querySelector(`[data-p="${k}"]`);if(n){n.focus();n.setSelectionRange(n.value.length,n.value.length);}},900);}
+  if(t.dataset.ig){S.igvAj=S.igvAj||{};const o=S.igvAj[mesSel]=S.igvAj[mesSel]||{},v=parseMonto(t.value);o[t.dataset.ig]=isNaN(v)?0:v;save();
+    const r=document.getElementById('igvRes');if(r&&t.dataset.ig==='plan')r.innerHTML=igvRes(mesSel);else if(t.dataset.ig==='ventas'){clearTimeout(window._ig);window._ig=setTimeout(()=>{render();const n=document.querySelector('[data-ig="ventas"]');if(n){n.focus();n.setSelectionRange(n.value.length,n.value.length);}},700);}return;}
   if(t.dataset.s){const v=parseMonto(t.value);if(!isNaN(v)){S[t.dataset.s]=v;save();}}
 });
 document.addEventListener('change',e=>{
