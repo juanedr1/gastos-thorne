@@ -131,7 +131,9 @@ let S=load();
 const snapshots=()=>{try{return JSON.parse(localStorage.getItem(SNAP))||{}}catch(e){return {}}};
 function save(){
   try{
+    S.mod=Date.now();
     localStorage.setItem(KEY,JSON.stringify(S));
+    if(typeof progSync==='function')progSync();
     const sn=snapshots(),h=hoy();
     if(!sn[h]&&(S.movs.length||S.pedidos.some(p=>p.lineas.length))){sn[h]=JSON.stringify(S);Object.keys(sn).sort().slice(0,-7).forEach(k=>delete sn[k]);localStorage.setItem(SNAP,JSON.stringify(sn));}
   }catch(e){toast('No se pudo guardar en este navegador. Descarga una copia de seguridad.');}
@@ -510,6 +512,7 @@ function vMas(){
   const bk=S.ultimoRespaldo?new Date(S.ultimoRespaldo).toLocaleDateString('es-PE'):'nunca';
   return `<h2>Excel</h2>
   <div class="card"><div class="mut" style="margin-bottom:10px">Descarga todo en un Excel: resumen, proyección de cada pedido, una hoja de gastos por pedido, productos y precios.</div><button class="btn" data-a="xlsx">Descargar Excel (.xlsx)</button></div>
+  ${vSyncHtml()}
   <h2>Copia de seguridad</h2>
   <div class="card"><div class="mut" style="margin-bottom:10px">Tus datos viven en este teléfono o navegador. Si borras los datos del navegador, se pierden. Última copia: <b>${bk}</b>.</div>
   <button class="btn sec" data-a="backup">Guardar copia (.json)</button><div style="height:8px"></div><button class="btn sec" data-a="restore">Restaurar o importar copia</button><input type="file" id="fileIn" accept=".json,application/json" hidden></div>
@@ -718,6 +721,82 @@ A.impAgregar=()=>{const j=window._imp,pid=new Set(S.pedidos.map(p=>p.id)),mid=ne
   j.pedidos.forEach(p=>{if(!pid.has(p.id))S.pedidos.push(p)});j.movs.forEach(m=>{if(!mid.has(m.id))S.movs.push(m)});(j.precios||[]).forEach(p=>{if(!xid.has(p.id))S.precios.push(p)});(j.productos||[]).forEach(p=>{if(!did.has(p.id))S.productos.push(p)});
   (j.cats||[]).forEach(k=>{if(!S.cats.includes(k))S.cats.push(k)});S=norm(S);save();cerrar();render();toast('Copia agregada');};
 A.impReemplazar=()=>{if(!confirm('Esto borra lo que tienes ahora y deja solo la copia. ¿Seguro?'))return;S=norm(Object.assign(fresh(),window._imp));if(!S.pedidos.find(p=>p.id===S.activo))S.activo=S.pedidos[0].id;save();cerrar();render();toast('Copia restaurada');};
+
+/* ================= Respaldo en Google Sheets ================= */
+const SYNC='gastos-thorne-sync';
+const syCfg=()=>{try{return JSON.parse(localStorage.getItem(SYNC))||{}}catch(e){return {}}};
+const sySet=o=>localStorage.setItem(SYNC,JSON.stringify({...syCfg(),...o}));
+async function syGet(a){const c=syCfg();return (await fetch(c.url+(c.url.includes('?')?'&':'?')+'key='+encodeURIComponent(c.key)+'&a='+a)).json();}
+function tablasSheets(){
+  const pn=id=>(S.pedidos.find(p=>p.id===id)||{}).nombre||'—',iva=1+S.igv/100;
+  const ley=[['Respaldo de Pedidos y gastos · Thorne Consulting EIRL'],['Esta hoja la llena la app sola. No la edites: cada respaldo la reescribe completa.'],[''],
+    ['Resumen','Una fila por pedido: lo que vendes, lo que gastaste, tu utilidad y lo que debes a Paul.'],['Gastos','Todos los movimientos de todos los pedidos en una sola tabla (filtra o usa tablas dinámicas).'],['Proyección','Los productos de cada pedido con costos, precio de venta y ganancia.'],['Paul','Cuánto le corresponde a Paul por pedido, lo pagado en plata, lo adelantado en material y el saldo.'],['IGV por mes','IGV de ventas contra IGV de compras con factura, mes a mes.'],['Productos / Precios','Tu catálogo de costos y precios de materiales.'],[''],['Último respaldo',new Date().toLocaleString('es-PE')]];
+  const resumen=[['Pedido','Estado','Venta tabla (sin IGV)','Costo de fabricar','Utilidad estimada','Total gastado','Con mi plata','Desde la cuenta','Entradas a la cuenta','Reembolsos a mí','Disponible en cuenta','La empresa me debe','Con factura','Sin factura','Venta facturada (con IGV)','Utilidad real','Total a Paul','Pagado a Paul','Debo a Paul']];
+  const paul=[['Pedido','Total a Paul','Pagado en plata','Adelantado en material (con factura)','Debo a Paul']];
+  const proy_=[['Pedido','Producto','Cantidad','Tela S/ por m','Metros','Otros materiales','Mano de obra (Paul)','Costo unidad','Costo sin IGV','Precio venta','Ganancia unidad','Venta total','Costo total','Ganancia total','Pago a Paul']];
+  const tot=new Array(17).fill(0);
+  S.pedidos.forEach(p=>{const ms=movsDe(p.id),c=calc(ms),u=utilidad(p,c),r=proy(p),tp=paulTotal(p),pp=paulPagado(ms),pm=paulEnMaterial(ms);
+    const f=[r.venta,r.costo,r.util,c.gastos,c.ef,c.sc,c.en,c.ret,c.disp,c.debo,c.fact,c.sinf,num(p.venta)||0,u?r2(u.util):0,tp,pp,r2(tp-pp)].map(r2);
+    resumen.push([p.nombre,p.cerrado?'Cerrado':'Abierto',...f.slice(0,12),p.venta?f[12]:'',u?f[13]:'',...f.slice(14)]);
+    f.forEach((v,i)=>tot[i]+=v);
+    paul.push([p.nombre,tp,pp-pm,pm,r2(tp-pp)]);
+    r.ls.forEach(({l,c:k})=>proy_.push([p.nombre,l.producto,k.cant,num(l.tela),num(l.metraje),num(l.otros),num(l.mo),r2(k.costoU),r2(k.costoSin),num(l.venta),r2(k.ganU),r2(k.ventaT),r2(k.costoT),r2(k.ganT),r2(k.paulT)]));});
+  resumen.push(['Total','',...tot.map(r2)]);
+  const gastos=[['Fecha','Mes','Pedido','Tipo','Concepto','Categoría','Monto','Salió de','Factura','Adelanto a Paul']];
+  S.movs.slice().sort((a,b)=>a.fecha<b.fecha?-1:a.fecha>b.fecha?1:a.t-b.t).forEach(m=>gastos.push([m.fecha,MESES[+m.fecha.slice(5,7)-1]+' '+m.fecha.slice(0,4),pn(m.pedido),m.tipo==='gasto'?'Gasto':m.tipo==='entrada'?'Entrada a la cuenta':'Reembolso a mí',m.concepto,m.cat,m.monto,m.tipo==='gasto'?(m.medio==='efectivo'?'Mi plata':'Cuenta empresa'):'Cuenta empresa',m.tipo==='gasto'?(m.factura?'Con factura':'Sin factura'):'',m.paul?'Sí':'']));
+  const meses=[...new Set([...S.pedidos.map(p=>(p.fecha||'').slice(0,7)),...S.movs.filter(m=>m.factura).map(m=>m.fecha.slice(0,7))].filter(Boolean))].sort();
+  const igv=[['Mes','Ventas (con IGV)','IGV de ventas','Compras con factura','IGV de compras','Detracción','IGV a pagar','Crédito que pasa al mes siguiente']];
+  meses.forEach(mes=>{const d=igvDatos(mes),pend=d.igvV-d.igvC-d.detr;igv.push([MESES[+mes.slice(5)-1]+' '+mes.slice(0,4),r2(d.ventas),r2(d.igvV),r2(d.compras),r2(d.igvC),r2(d.detr),r2(Math.max(0,pend)),r2(Math.max(0,-pend))]);});
+  const prod=[['Producto','Tela S/ por m','Metros','Otros materiales','Mano de obra','Costo','Costo sin IGV','Precio venta','Ganancia','Margen %']];
+  S.productos.forEach(x=>{const k=costoProd(x);prod.push([x.nombre,num(x.tela),num(x.metraje),num(x.otros),num(x.mo),k.costo,r2(k.sinIgv),num(x.venta),r2(k.gan),r2(k.mg*100)]);});
+  const pre=[['Material','Precio','Por','Categoría'],...S.precios.map(x=>[x.nombre,num(x.precio),x.unidad,x.cat])];
+  return {'Léeme':ley,'Resumen':resumen,'Gastos':gastos,'Proyección':proy_,'Paul':paul,'IGV por mes':igv,'Productos':prod,'Precios':pre};
+}
+let syBusy=false,syT;
+function syConflicto(auto){
+  if(auto){toast('La hoja tiene datos más nuevos de otro aparato. Ve a Más › Respaldo en Google Sheets.');return;}
+  modal(`<h3>La hoja tiene datos más nuevos</h3><div class="mut" style="margin-bottom:12px">Guardaste desde otro teléfono o PC, o esta es la primera vez que conectas este aparato. ¿Qué hago?</div>
+  <button class="btn" data-a="syTraer">Traer lo de la hoja (reemplaza lo de este aparato)</button><div style="height:8px"></div><button class="btn red" data-a="syForzar">Guardar lo de este aparato (reemplaza la hoja)</button>`);
+}
+async function sync(forzar,auto){
+  const c=syCfg();if(!c.url||!c.key){if(!auto)toast('Primero pega la dirección y la clave.');return false;}
+  if(syBusy)return false;syBusy=true;
+  try{
+    const st=await syGet('estado');
+    if(!st.ok){toast(st.error==='clave'?'La clave no coincide con la del script.':'La hoja respondió con un error.');return false;}
+    if(!forzar&&st.mod&&st.mod!==c.baseMod){syConflicto(auto);return false;}
+    const mod=S.mod||Date.now();
+    await fetch(c.url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain'},body:JSON.stringify({key:c.key,mod,data:S,hojas:tablasSheets()})});
+    for(let i=0;i<6;i++){await new Promise(r=>setTimeout(r,3000));const s2=await syGet('estado');
+      if(s2.ok&&s2.mod===mod){sySet({baseMod:mod,ultimo:Date.now(),error:''});if(!auto)toast('Respaldo guardado en la hoja');if(T==='mas')render();return true;}}
+    sySet({error:'No se pudo confirmar el respaldo'});toast('No se pudo confirmar el respaldo. Revisa la dirección y la implementación.');return false;
+  }catch(e){sySet({error:'Sin conexión'});if(!auto)toast('No hay conexión con la hoja.');return false;}
+  finally{syBusy=false;if(T==='mas')render();}
+}
+function progSync(){const c=syCfg();if(!c.auto||!c.url||!c.key)return;clearTimeout(syT);syT=setTimeout(()=>sync(false,true),20000);}
+function vSyncHtml(){
+  const c=syCfg(),ok=c.url&&c.key,ult=c.ultimo?new Date(c.ultimo).toLocaleString('es-PE'):'nunca';
+  return `<h2>Respaldo en Google Sheets</h2>
+  <div class="card"><div class="mut" style="margin-bottom:10px">Guarda todo en una hoja de Google ordenada (resumen, gastos, proyección, Paul, IGV por mes). También sirve para pasar tus datos de un aparato a otro.</div>
+  <label class="f" style="margin-top:0">Dirección de la hoja (termina en /exec)</label><input id="syUrl" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(c.url||'')}" autocapitalize="off" autocomplete="off">
+  <label class="f">Clave</label><input id="syKey" type="password" placeholder="La misma del script" value="${esc(c.key||'')}" autocomplete="off">
+  <div style="height:10px"></div><button class="btn sec" data-a="syGuardarCfg">Guardar y probar conexión</button>
+  ${ok?`<div style="height:8px"></div><button class="btn" data-a="syAhora">Respaldar ahora</button><div style="height:8px"></div><button class="btn sec" data-a="syTraer">Traer desde la hoja</button>
+  <label style="display:flex;gap:10px;align-items:center;margin-top:12px"><input type="checkbox" id="syAuto" ${c.auto?'checked':''}> Respaldar solo cada vez que guardo algo</label>
+  <div class="mut" style="margin-top:8px">Último respaldo: <b>${ult}</b>${c.error?` · <span style="color:var(--red)">${esc(c.error)}</span>`:''}</div>`:''}</div>`;
+}
+A.syGuardarCfg=async()=>{const url=document.getElementById('syUrl').value.trim(),key=document.getElementById('syKey').value.trim();
+  if(!/^https:\/\/script\.google\.com\/.+\/exec/.test(url)||!key){toast('Pega la dirección completa (termina en /exec) y la clave.');return;}
+  sySet({url,key});toast('Probando…');
+  try{const st=await syGet('estado');if(st.ok){toast(st.mod?'Conectado. La hoja ya tiene datos: usa «Traer» o «Respaldar ahora».':'Conectado. Toca «Respaldar ahora».');}else toast(st.error==='clave'?'La clave no coincide con la del script.':'La hoja respondió con un error.');}
+  catch(e){toast('No se pudo conectar. Revisa que la implementación sea «Cualquier persona».');}render();};
+A.syAhora=()=>{sync(false,false);};
+A.syForzar=()=>{cerrar();sync(true,false);};
+A.syTraer=async()=>{cerrar();if(!confirm('Esto reemplaza todo lo de este aparato con lo que hay en la hoja. ¿Seguro?'))return;toast('Trayendo…');
+  try{const r=await syGet('datos');if(!r.ok||!r.data||!Array.isArray(r.data.pedidos)){toast(r.ok?'La hoja aún no tiene respaldo.':'No se pudo leer la hoja.');return;}
+    S=norm(Object.assign(fresh(),r.data));if(!S.pedidos.find(p=>p.id===S.activo))S.activo=S.pedidos[0].id;save();sySet({baseMod:r.mod,ultimo:Date.now(),error:''});render();toast('Datos traídos desde la hoja');}
+  catch(e){toast('No hay conexión con la hoja.');}};
+document.addEventListener('change',e=>{if(e.target.id==='syAuto'){sySet({auto:e.target.checked});if(e.target.checked)progSync();}});
 
 /* ================= Excel (.xlsx) sin librerías ================= */
 const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return b=>{let c=~0;for(let i=0;i<b.length;i++)c=t[(c^b[i])&255]^(c>>>8);return(~c)>>>0;};})();
