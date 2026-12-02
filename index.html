@@ -164,7 +164,10 @@ function proy(p){
 }
 const paulExtras=p=>r2(sum((p.extrasPaul||[]).map(e=>num(e.monto))));
 const paulTotal=p=>p.lineas.length?r2(proy(p).paul+paulExtras(p)):num(p.totalPaul);
-const paulPagado=ms=>r2(sum(ms.filter(m=>m.tipo==='gasto'&&m.cat==='Paul').map(m=>m.monto)));
+/* lo que ya recibió Paul: pagos con categoría «Paul» + gastos marcados «adelanto a Paul» (ej. fibra que compré yo por él) */
+const esPagoPaul=m=>m.tipo==='gasto'&&(m.cat==='Paul'||m.paul);
+const paulPagado=ms=>r2(sum(ms.filter(esPagoPaul).map(m=>m.monto)));
+const paulEnMaterial=ms=>r2(sum(ms.filter(m=>esPagoPaul(m)&&m.cat!=='Paul').map(m=>m.monto)));
 /* Utilidad real con lo facturado (misma lógica de tu pestaña «Pedido 13-6») */
 function utilidad(p,c){
   const igvT=S.igv/100,venta=num(p.venta); if(!venta)return null;
@@ -177,7 +180,7 @@ function utilidad(p,c){
 
 /* ================= Estado de pantalla ================= */
 let T='pedido',PS='proy',TS='mes',CS='prod',F=newForm(),qry='',catFil='',facFil='',mesSel=hoy().slice(0,7);
-function newForm(){return {tipo:'gasto',monto:'',concepto:'',cat:'',medio:'efectivo',fecha:hoy(),factura:false,devol:false,pid:'',cant:'1'};}
+function newForm(){return {tipo:'gasto',monto:'',concepto:'',cat:'',medio:'efectivo',fecha:hoy(),factura:false,devol:false,paul:false,pid:'',cant:'1'};}
 function parseMonto(s){s=String(s||'').replace(/,/g,'.').replace(/\s/g,'');if(!s)return NaN;let t=0;for(const x of s.split('+')){if(x===''||isNaN(+x))return NaN;t+=+x;}return r2(t);}
 
 const ICON={
@@ -271,7 +274,7 @@ function vGastos(){
 
 function vPaul(){
   const p=ped(),ms=movsDe(p.id),r=proy(p),tot=paulTotal(p),pag=paulPagado(ms);
-  const pagos=ms.filter(m=>m.tipo==='gasto'&&m.cat==='Paul').sort((a,b)=>a.fecha<b.fecha?-1:1);
+  const pagos=ms.filter(esPagoPaul).sort((a,b)=>a.fecha<b.fecha?-1:1),mat=paulEnMaterial(ms);
   return `<div class="intro">Lo que le debes a Paul = <b>cantidad × lo que cobra por cada producto</b>, menos lo que ya le pagaste o adelantaste.</div>
   <div class="card">
   ${p.lineas.length?`<table class="t"><tr><th>Producto</th><th>Cant.</th><th>Cobra c/u</th><th>Subtotal</th></tr>
@@ -284,11 +287,13 @@ function vPaul(){
   </div>
   <div class="card">
     <div class="sum-line"><span>Total a pagar a Paul</span><b>${money(tot)}</b></div>
-    <div class="sum-line"><span>− Ya le pagaste o adelantaste</span><b>${money(pag)}</b></div>
+    <div class="sum-line"><span>− Ya le pagaste en plata</span><b>${money(pag-mat)}</b></div>
+    <div class="sum-line"><span>− Ya le adelantaste en material (fibra, etc.)</span><b>${money(mat)}</b></div>
     <div class="sum-line tot"><span>${tot-pag>=0?'Le debes a Paul':'Le pagaste de más'}</span><b class="${tot-pag>0?'neg':'pos'}">${money(Math.abs(tot-pag))}</b></div>
   </div>
   <button class="btn sec" data-a="pagarPaul">+ Anotar un pago a Paul</button>
-  <h2>Pagos a Paul (${pagos.length})</h2>${pagos.length?pagos.map(movRow).join(''):'<div class="empty">Aún no le has pagado nada en este pedido.</div>'}`;
+  <div class="mut" style="margin-top:8px">¿Compraste material por Paul (por ejemplo la fibra)? Anótalo como gasto normal, con su categoría y su factura, y marca «Es un adelanto a Paul». Se descuenta de lo que le debes y sigue contando como compra con factura.</div>
+  <h2>Pagos y adelantos a Paul (${pagos.length})</h2>${pagos.length?pagos.map(movRow).join(''):'<div class="empty">Aún no le has pagado nada en este pedido.</div>'}`;
 }
 
 function vRes(){
@@ -365,6 +370,7 @@ function vAnotar(){
     ${F.tipo==='retiro'?'<div class="mut" style="margin-top:8px">Plata que sacas de la cuenta de la empresa para devolverte lo que pusiste de tu bolsillo. No cuenta como gasto.</div>':''}
     ${F.tipo==='entrada'?'<div class="mut" style="margin-top:8px">Dinero que entra a la cuenta de la empresa (pago del cliente, transferencia). No cuenta como gasto.</div>':''}
     <label class="f">Fecha</label><input type="date" data-f="fecha" value="${F.fecha}">
+    ${esG&&F.cat!=='Paul'?`<div class="tog" style="margin-top:8px"><label><input type="checkbox" data-f="paul" ${F.paul?'checked':''}>Es un adelanto a Paul (material que compré por él)</label></div>`:''}
     ${esG?`<div class="tog" style="margin-top:8px"><label><input type="checkbox" data-f="devol" ${F.devol?'checked':''}>Es una devolución (resta)</label></div>`:''}
     <div style="height:12px"></div>
     <button class="btn" data-a="guardar">Guardar ${F.tipo==='gasto'?'gasto':F.tipo==='entrada'?'entrada':'reembolso'}</button>
@@ -375,7 +381,7 @@ function vAnotar(){
 function movRow(m){
   const tipoTag=m.tipo==='entrada'?'<span class="tag in">Entra a cuenta</span>':m.tipo==='retiro'?'<span class="tag out">Reembolso a mí</span>':`<span class="tag ${m.medio==='efectivo'?'out':'in'}">${m.medio==='efectivo'?'Mi plata':'Cuenta empresa'}</span>`;
   return `<button class="mov" data-a="editar" data-v="${m.id}"><span class="c">${m.ok?'✓ ':''}${esc(m.concepto||m.cat)}</span><span class="m ${m.tipo==='entrada'?'pos':''} ${m.monto<0?'neg':''}">${m.tipo==='entrada'?'+':''}${money(m.monto)}</span>
-  <span class="s">${tipoTag}${m.tipo==='gasto'?esc(m.cat)+' · ':''}${fmtF(m.fecha)} ${dow(m.fecha)}${m.tipo==='gasto'?(m.factura?' · <span class="tag in">Con factura</span>':' · <span class="tag no">Sin factura</span>'):''}</span></button>`;
+  <span class="s">${tipoTag}${m.tipo==='gasto'?esc(m.cat)+' · ':''}${fmtF(m.fecha)} ${dow(m.fecha)}${m.tipo==='gasto'?(m.factura?' · <span class="tag in">Con factura</span>':' · <span class="tag no">Sin factura</span>'):''}${m.paul?' · <span class="tag out">Adelanto a Paul</span>':''}</span></button>`;
 }
 function barras(porCat,total){
   const arr=Object.entries(porCat).filter(([,v])=>Math.abs(v)>0.004).sort((a,b)=>b[1]-a[1]);
@@ -498,6 +504,7 @@ function modalMov(id){
   <div><label class="f">De dónde sale</label><select id="eMedio"><option value="efectivo" ${m.medio==='efectivo'?'selected':''}>Mi plata (efectivo)</option><option value="cuenta" ${m.medio==='cuenta'?'selected':''}>Cuenta empresa</option></select></div></div>
   <div class="row"><div><label class="f">Fecha</label><input type="date" id="eFecha" value="${m.fecha}"></div><div><label class="f">Pedido</label><select id="ePed">${S.pedidos.map(p=>`<option value="${p.id}" ${m.pedido===p.id?'selected':''}>${esc(p.nombre)}</option>`).join('')}</select></div></div>
   <div class="tog row" style="margin-top:10px"><label><input type="checkbox" id="eFact" ${m.factura?'checked':''}>Con factura</label><label><input type="checkbox" id="eOk" ${m.ok?'checked':''}>✓ Revisado</label></div>
+  <div class="tog" style="margin-top:8px"><label><input type="checkbox" id="ePaul" ${m.paul?'checked':''}>Es un adelanto a Paul (material que compré por él)</label></div>
   <div style="height:14px"></div><button class="btn" data-a="guardarEd" data-v="${m.id}">Guardar cambios</button><div style="height:8px"></div><button class="btn red" data-a="delMov" data-v="${m.id}">Eliminar</button>`);
 }
 function modalPrecio(id){
@@ -533,7 +540,7 @@ const A={
   ps(v){PS=v;render();},ts(v){TS=v;render();},cs(v){CS=v;render();},
   tipo(v){F.tipo=v;render();},medio(v){F.medio=v;render();},fact(v){F.factura=v==='1';render();},
   cat(v){F.cat=F.cat===v?'':v;render();},
-  frec(id){const m=S.movs.find(x=>x.id===id);if(!m)return;F.concepto=m.concepto;F.cat=m.cat;F.medio=m.medio;F.factura=!!m.factura;render();document.getElementById('fMonto').focus();},
+  frec(id){const m=S.movs.find(x=>x.id===id);if(!m)return;F.concepto=m.concepto;F.cat=m.cat;F.medio=m.medio;F.factura=!!m.factura;F.paul=!!m.paul;render();document.getElementById('fMonto').focus();},
   pedidos(){modalPedidos();},
   cerrarModal(v,el,e){if(e.target===el)cerrar();},
   elegirPed(id,el){S.activo=id;save();cerrar();if(el&&el.dataset.go){T=el.dataset.go;window.scrollTo(0,0);}render();},
@@ -565,7 +572,7 @@ const A={
     const esG=F.tipo==='gasto';if(esG&&!F.cat){toast('Elige una categoría.');return;}
     const m={id:uid(),t:Date.now(),pedido:S.activo,fecha:F.fecha||hoy(),tipo:F.tipo,medio:esG?F.medio:'cuenta',
       concepto:F.concepto.trim()||(esG?F.cat:F.tipo==='entrada'?'Entrada a cuenta':'Retiro cuenta propia'),
-      cat:esG?F.cat:(F.tipo==='entrada'?'Entrada':'Retiro propio'),monto:F.devol&&esG?-monto:monto,factura:esG&&F.factura,ok:false};
+      cat:esG?F.cat:(F.tipo==='entrada'?'Entrada':'Retiro propio'),monto:F.devol&&esG?-monto:monto,factura:esG&&F.factura,paul:esG&&F.paul&&F.cat!=='Paul',ok:false};
     S.movs.push(m);save();
     const keep={medio:F.medio,fecha:F.fecha,tipo:F.tipo};F=newForm();Object.assign(F,keep);render();
     toast('Guardado: '+money(m.monto)+' · '+m.concepto,()=>{S.movs=S.movs.filter(x=>x.id!==m.id);save();render();});
@@ -578,7 +585,7 @@ const A={
     m.tipo=document.getElementById('eTipo').value;m.monto=v;m.concepto=document.getElementById('eConc').value.trim();
     m.cat=document.getElementById('eCat').value;m.medio=document.getElementById('eMedio').value;if(m.tipo!=='gasto')m.medio='cuenta';
     m.fecha=document.getElementById('eFecha').value||m.fecha;m.pedido=document.getElementById('ePed').value;
-    m.factura=document.getElementById('eFact').checked;m.ok=document.getElementById('eOk').checked;save();cerrar();render();
+    m.factura=document.getElementById('eFact').checked;m.ok=document.getElementById('eOk').checked;m.paul=document.getElementById('ePaul').checked&&m.cat!=='Paul'&&m.tipo==='gasto';save();cerrar();render();
   },
   delMov(id){const m=S.movs.find(x=>x.id===id);if(!m)return;S.movs=S.movs.filter(x=>x.id!==id);S.papelera.push(m);save();cerrar();render();toast('Enviado a la papelera (en Más puedes devolverlo)',()=>{S.papelera=S.papelera.filter(x=>x.id!==id);S.movs.push(m);save();render();});},
   restMov(id){const m=S.papelera.find(x=>x.id===id);if(!m)return;S.papelera=S.papelera.filter(x=>x.id!==id);S.movs.push(m);save();render();toast('Devuelto: '+m.concepto);},
@@ -641,7 +648,7 @@ document.addEventListener('change',e=>{
   if(t.dataset.f2==='facFil'){facFil=t.value;document.getElementById('lista').innerHTML=listaVista();}
   if(t.id==='fileIn'&&t.files[0])leerRestore(t.files[0]);
 });
-function autoCat(){const k=F.concepto.trim().toLowerCase();if(!k)return;const m=S.movs.slice().reverse().find(x=>x.tipo==='gasto'&&x.concepto.trim().toLowerCase()===k);if(m){F.cat=m.cat;F.medio=m.medio;F.factura=!!m.factura;render();}}
+function autoCat(){const k=F.concepto.trim().toLowerCase();if(!k)return;const m=S.movs.slice().reverse().find(x=>x.tipo==='gasto'&&x.concepto.trim().toLowerCase()===k);if(m){F.cat=m.cat;F.medio=m.medio;F.factura=!!m.factura;F.paul=!!m.paul;render();}}
 function aplicarPrecio(redraw){
   const pr=S.precios.find(x=>x.id===F.pid);
   if(pr){const q=parseMonto(F.cant)||1;F.monto=String(r2(q*pr.precio));F.concepto=pr.nombre+(q!==1?' · '+q+' '+pr.unidad:'');F.cat=pr.cat;}
