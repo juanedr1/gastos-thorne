@@ -170,14 +170,17 @@ const paulTotal=p=>p.lineas.length?r2(proy(p).paul+paulExtras(p)):num(p.totalPau
 const esPagoPaul=m=>m.tipo==='gasto'&&(m.cat==='Paul'||m.paul);
 const paulPagado=ms=>r2(sum(ms.filter(esPagoPaul).map(m=>m.monto)));
 const paulEnMaterial=ms=>r2(sum(ms.filter(m=>esPagoPaul(m)&&m.cat!=='Paul').map(m=>m.monto)));
+/* Venta que va en la factura: lo que escribiste o, si está vacío, la tabla + IGV sin las filas que se venden con boleta */
+function facturaTabla(p){return r2(sum(proy(p).ls.filter(x=>!x.l.bol).map(x=>x.c.ventaT))*(1+S.igv/100));}
+const ventaF=p=>num(p.venta)>0?num(p.venta):facturaTabla(p);
 /* Utilidad real con lo facturado (misma lógica de tu pestaña «Pedido 13-6») */
 function utilidad(p,c){
-  const igvT=S.igv/100,venta0=num(p.venta),venta=venta0+c.bol; if(!venta)return null;
+  const igvT=S.igv/100,venta0=ventaF(p),venta=venta0+c.bol; if(!venta)return null;
   const detr=venta0*num(p.detr)/100,enCuenta=venta-detr,sinIgv=venta/(1+igvT),igvVenta=venta-sinIgv;
   const compras=(p.comprasFact===null||p.comprasFact===''||p.comprasFact===undefined)?c.fact:num(p.comprasFact);
   const igvCompras=compras/(1+igvT)*igvT,igvPagar=Math.max(0,igvVenta-igvCompras-detr),ir=sinIgv*S.ir/100;
   const imp=igvPagar+ir,real=c.gastos+imp;
-  return {venta,detr,enCuenta,sinIgv,compras,igvPagar,ir,imp,real,util:enCuenta-real};
+  return {estim:!(num(p.venta)>0),venta,detr,enCuenta,sinIgv,compras,igvPagar,ir,imp,real,util:enCuenta-real};
 }
 
 /* ================= Estado de pantalla ================= */
@@ -222,6 +225,7 @@ function lineaHtml(l,c){
   const fld=(k,lab,ph,w)=>`<div><label>${lab}</label><input inputmode="decimal" data-l="${l.id}" data-k="${k}" placeholder="${ph||'0'}" value="${l[k]===0||l[k]===undefined||l[k]===''?'':esc(l[k])}"></div>`;
   return `<div class="lin"><div class="top"><input data-l="${l.id}" data-k="producto" placeholder="Producto (ej. Cubrecama polar 1,5P)" value="${esc(l.producto)}"><button class="x" data-a="delLinea" data-v="${l.id}" aria-label="Quitar">✕</button></div>
     <div class="fields">${MAT.map(M=>{const ts=telasPed(ped(),M.cat);return ts.length?`<div><label>${M.cat} que usa (para la merma)</label><select data-l="${l.id}" data-k="${M.sel}"><option value="">— ninguna —</option>${ts.map(t=>`<option value="${esc(t.id)}" ${l[M.sel]===t.id?'selected':''}>${esc(t.nombre||M.cat)}</option>`).join('')}</select></div>`+(M.cat==='Fibra'?fld('fibraM','Fibra: metros por unidad','1.8'):''):'';}).join('')}${fld('cant','Cantidad','1')}${fld('tela','Tela: S/ por metro')}${fld('metraje','Metros por unidad')}${fld('otros','Otros materiales: S/ por unidad (fibra, hilo…)')}${fld('mo','Mano de obra: lo que cobra Paul por unidad')}${fld('venta','Precio de venta sin IGV')}</div>
+    <div class="tog" style="margin-top:8px"><label><input type="checkbox" data-l="${l.id}" data-k="bol" ${l.bol?'checked':''}>Esta fila se vende con boleta (no va en la factura del pedido)</label></div>
     <div class="lres" id="lr-${l.id}">${lineResHtml(c)}</div>
     <div style="margin-top:6px"><a href="#" data-a="lineaACat" data-v="${l.id}" class="mut" style="color:var(--acc-d)">Guardar este producto en el catálogo</a></div></div>`;
 }
@@ -349,13 +353,14 @@ function vRes(){
   <h2>B · Lo real (con lo facturado)</h2>
   <div class="card">
     <div class="row">
-      <div><label class="f" style="margin-top:0">Venta facturada (con IGV)</label><input inputmode="decimal" data-p="venta" value="${p.venta||''}" placeholder="${r.venta?r2(r.venta*iva):'0.00'}"></div>
+      <div><label class="f" style="margin-top:0">Venta facturada (con IGV)</label><input inputmode="decimal" data-p="venta" value="${p.venta||''}" placeholder="${facturaTabla(p)||'0.00'}"></div>
       <div><label class="f" style="margin-top:0">Detracción %</label><input inputmode="decimal" data-p="detr" value="${p.detr}"></div>
     </div>
-    ${!p.venta&&r.venta?`<div style="margin-top:8px"><button class="btn sec sm" data-a="usarVenta">Usar la venta de la tabla + IGV: ${money(r.venta*iva)}</button></div>`:''}
+    ${!p.venta&&facturaTabla(p)?`<div class="mut" style="margin-top:8px">Mientras esté vacío se usa la tabla + IGV, sin las filas que se venden con boleta: <b>${money(facturaTabla(p))}</b>. Si tu orden de compra dice otra cifra, escríbela arriba.</div><div style="margin-top:8px"><button class="btn sec sm" data-a="usarVenta">Dejar fija esa cifra</button></div>`:''}
     <label class="f">Compras con factura (vacío = suma de los gastos marcados «Con factura»: ${money(c.fact)})</label>
     <input inputmode="decimal" data-p="comprasFact" value="${p.comprasFact??''}" placeholder="${c.fact}">
     ${u?`<div style="margin-top:12px">
+      <div class="sum-line"><span>Venta facturada${u.estim?' (según la tabla)':''}${c.bol?' + boletas':''}</span><b>${money(u.venta)}</b></div>
       <div class="sum-line"><span>Entra a la cuenta (venta − detracción)</span><b>${money(u.enCuenta)}</b></div>
       <div class="sum-line"><span>− Todo lo gastado</span><b>${money(c.gastos)}</b></div>
       <div class="sum-line sub"><span>IGV a pagar (estimado)</span><b>${money(u.igvPagar)}</b></div>
@@ -447,7 +452,7 @@ function vTotalesTab(){
 /* ===== IGV del mes: cuánto comprar con factura para pagar menos IGV ===== */
 function igvDatos(mes){
   const iva=1+S.igv/100,aj=(S.igvAj&&S.igvAj[mes])||{};
-  const peds=S.pedidos.filter(p=>(p.fecha||'').startsWith(mes)).map(p=>{const real=num(p.venta)>0,v=real?num(p.venta):(p.cerrado||movsDe(p.id).some(m=>m.boleta)?0:r2(proy(p).venta*iva));return {p,v,real,detr:v*num(p.detr)/100};}).filter(x=>x.v>0);
+  const peds=S.pedidos.filter(p=>(p.fecha||'').startsWith(mes)).map(p=>{const real=num(p.venta)>0,v=real?num(p.venta):(p.cerrado?0:facturaTabla(p));return {p,v,real,detr:v*num(p.detr)/100};}).filter(x=>x.v>0);
   const bol=r2(sum(S.movs.filter(m=>m.tipo==='entrada'&&m.boleta&&m.fecha.startsWith(mes)).map(m=>m.monto)));
   const ventas=sum(peds.map(x=>x.v))+bol+num(aj.ventas),detr=sum(peds.map(x=>x.detr));
   const compras=sum(S.movs.filter(m=>m.tipo==='gasto'&&m.factura&&m.fecha.startsWith(mes)).map(m=>m.monto));
@@ -650,7 +655,7 @@ const A={
   addLineaDe(id){const x=S.productos.find(z=>z.id===id);ped().lineas.push(x?{id:uid(),producto:x.nombre,cant:1,tela:x.tela||0,metraje:x.metraje||0,otros:x.otros||0,mo:x.mo||0,venta:x.venta||0}:{id:uid(),producto:'',cant:1,tela:0,metraje:0,otros:0,mo:0,venta:0});save();cerrar();render();},
   delLinea(id){const p=ped(),l=p.lineas.find(x=>x.id===id),i=p.lineas.indexOf(l);p.lineas.splice(i,1);save();render();toast('Producto quitado de la tabla',()=>{p.lineas.splice(i,0,l);save();render();});},
   lineaACat(id){const l=ped().lineas.find(x=>x.id===id);if(!l||!l.producto){toast('Ponle un nombre al producto primero.');return;}S.productos.push({id:uid(),nombre:l.producto,tela:num(l.tela),metraje:num(l.metraje),otros:num(l.otros),mo:num(l.mo),venta:num(l.venta)});save();toast('Guardado en el catálogo');},
-  usarVenta(){const p=ped();p.venta=r2(proy(p).venta*(1+S.igv/100));save();render();},
+  usarVenta(){const p=ped();p.venta=facturaTabla(p);save();render();},
   /* Paul */
   addExtra(){const n=document.getElementById('exNom').value.trim(),m=num(document.getElementById('exMon').value);if(!n||!m){toast('Escribe el concepto y el monto.');return;}ped().extrasPaul.push({id:uid(),concepto:n,monto:m});save();render();},
   delExtra(id){const p=ped();p.extrasPaul=p.extrasPaul.filter(e=>e.id!==id);save();render();},
@@ -718,7 +723,7 @@ function refrescarProy(){
 document.addEventListener('input',e=>{
   const t=e.target;
   if(t.dataset.t){const x=ped().telas.find(z=>z.id===t.dataset.t);if(x){x[t.dataset.k]=t.value;save();refrescarMerma();}return;}
-  if(t.dataset.l){const l=ped().lineas.find(x=>x.id===t.dataset.l);if(l){l[t.dataset.k]=t.dataset.k==='producto'?t.value:t.value;save();refrescarProy();}return;}
+  if(t.dataset.l){const l=ped().lineas.find(x=>x.id===t.dataset.l);if(l){l[t.dataset.k]=t.type==='checkbox'?t.checked:t.value;save();refrescarProy();}return;}
   if(t.dataset.f){
     F[t.dataset.f]=t.type==='checkbox'?t.checked:t.value;
     if(t.dataset.f==='monto'){const h=document.getElementById('hintMonto'),s=String(t.value);h.textContent=s.includes('+')&&!isNaN(parseMonto(s))?'= '+money(parseMonto(s)):'';}
