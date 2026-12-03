@@ -391,7 +391,7 @@ function vPaul(){
     ${r.ls.map(({l,c})=>`<tr><td>${esc(l.producto||'—')}</td><td>${c.cant}</td><td>${money(num(l.mo))}</td><td>${money(c.paulT)}</td></tr>`).join('')}
     ${(p.extrasPaul||[]).map(e=>`<tr><td>${esc(e.concepto)} <a href="#" data-a="delExtra" data-v="${e.id}" style="color:var(--red);text-decoration:none">✕</a></td><td></td><td></td><td>${money(num(e.monto))}</td></tr>`).join('')}
     <tr class="tot"><td colspan="3">Total a pagar a Paul</td><td>${money(tot)}</td></tr></table>`
-   :`<div class="mut" style="margin-bottom:8px">Este pedido no tiene tabla de productos. Escribe el total a mano o llena la tabla en «1 · Tabla».</div><label class="f" style="margin-top:0">Total a pagar a Paul</label><input inputmode="decimal" data-p="totalPaul" value="${p.totalPaul||''}" placeholder="0.00">`}
+   :`<div class="mut" style="margin-bottom:8px">Este pedido no tiene tabla de productos. Escribe el total a mano o llena la tabla en «Productos».</div><label class="f" style="margin-top:0">Total a pagar a Paul</label><input inputmode="decimal" data-p="totalPaul" value="${p.totalPaul||''}" placeholder="0.00">`}
   <div style="height:10px"></div>
   <div class="row"><input id="exNom" placeholder="Otro pago (ej. día de entrega)"><input id="exMon" inputmode="decimal" placeholder="Monto" style="flex:0 0 100px"><button class="btn sm" style="flex:0 0 auto" data-a="addExtra">+</button></div>
   </div>
