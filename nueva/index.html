@@ -42,8 +42,7 @@ input::placeholder{color:color-mix(in srgb,var(--mut) 70%,transparent)}
 .seg button{flex:1;border:0;background:none;padding:10px 6px;border-radius:calc(var(--rs) - 4px);font:inherit;font-weight:650;color:var(--mut);font-size:14.5px;transition:background .15s,color .15s}
 .seg button.on{background:var(--surface);color:var(--acc-d);box-shadow:0 1px 3px rgb(0 0 0/.12)}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
-.chips.cats{display:grid;grid-auto-flow:column;grid-template-rows:repeat(2,auto);grid-auto-columns:max-content;overflow-x:auto;scroll-snap-type:x proximity;padding:2px 2px 8px;margin:0 -2px;scrollbar-width:none}
-.chips.cats::-webkit-scrollbar{display:none}
+.chips.cats{gap:7px}.chips.cats .chip{padding:9px 14px;font-size:14px}
 .chip{border:0;background:var(--surface2);border-radius:999px;padding:10px 15px;font:inherit;font-size:14.5px;font-weight:550;color:var(--ink);scroll-snap-align:start;white-space:nowrap}
 .chip.on{background:var(--acc);color:var(--on-acc)}
 .chip.sm{padding:7px 12px;font-size:13.5px;background:var(--acc-l);color:var(--acc-d)}
@@ -251,7 +250,7 @@ document.addEventListener('toggle',e=>{const d=e.target;if(d.tagName==='DETAILS'
 function render(){
   if(!['gastos','proy','res'].includes(PS))PS='gastos';
   const p=ped(),hd=document.getElementById('hdr');
-  const pb=`<button class="ped-btn" data-a="pedidos" id="pedBtn"><span><b>${esc(p.nombre)}</b><small>${p.cerrado?'Cerrado · ':''}Toca para cambiar o editar el pedido</small></span><span aria-hidden="true">▾</span></button>`;
+  const pb=`<button class="ped-btn" data-a="pedidos" id="pedBtn"><span><b>${esc(p.nombre)}</b><small>${p.cerrado?'Cerrado · ':''}Cambiar o editar</small></span><span aria-hidden="true">▾</span></button>`;
   const TIT={inicio:'Tus pedidos',totales:'Meses',mas:'Más',catalogo:'Productos y precios'};
   hd.innerHTML=T==='pedido'?`<div class="row"><button class="btn sec sm" data-a="tab" data-v="inicio" style="flex:0 0 auto">‹ Pedidos</button>${pb}</div>`:T==='anotar'?pb:`<div class="ttl">${TIT[T]||''}</div>`;
   const tn=T;
@@ -452,12 +451,11 @@ function vAnotar(){
   const dias=(S.movs.length)&&Date.now()-S.ultimoRespaldo>14*864e5;
   const pr=S.precios.find(x=>x.id===F.pid),esG=F.tipo==='gasto';
   return `
-  ${dias?`<div class="warn">Hace más de 2 semanas que no guardas una copia de seguridad. <a href="#" data-a="tab" data-v="mas" style="color:inherit;font-weight:700">Ir a Más</a></div>`:''}
-    <div class="card">
+      <div class="card">
     <div class="seg" style="margin-bottom:10px">
       <button data-a="tipo" data-v="gasto" class="${F.tipo==='gasto'?'on':''}">Gasto</button>
-      <button data-a="tipo" data-v="entrada" class="${F.tipo==='entrada'?'on':''}">Entra a la cuenta</button>
-      <button data-a="tipo" data-v="retiro" class="${F.tipo==='retiro'?'on':''}">Me reembolso</button>
+      <button data-a="tipo" data-v="entrada" class="${F.tipo==='entrada'?'on':''}">Entrada</button>
+      <button data-a="tipo" data-v="retiro" class="${F.tipo==='retiro'?'on':''}">Reembolso</button>
     </div>
     ${esG&&S.precios.length?`<div class="row" style="margin-bottom:10px"><select data-f="pid" style="flex:2"><option value="">Precio guardado…</option>${S.precios.map(x=>`<option value="${x.id}" ${F.pid===x.id?'selected':''}>${esc(x.nombre)} · ${money(x.precio)}/${esc(x.unidad)}</option>`).join('')}</select><input data-f="cant" inputmode="decimal" placeholder="Cant." value="${esc(F.cant)}" ${pr?'':'disabled'}></div>`:''}
     <div class="amt"><span>S/</span><input class="monto" id="fMonto" data-f="monto" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${esc(F.monto)}"></div>
