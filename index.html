@@ -119,9 +119,9 @@ const fmtF=iso=>iso.slice(8,10)+'/'+iso.slice(5,7);
 const sum=a=>a.reduce((x,y)=>x+y,0);
 
 function nuevoPedido(nombre){return {id:uid(),nombre,fecha:hoy(),cerrado:false,venta:0,detr:3,comprasFact:null,totalPaul:0,lineas:[],extrasPaul:[],otrosPrev:0,telas:[],costoConIgv:true};}
-function fresh(){const p=nuevoPedido('Pedido 1');return {v:2,activo:p.id,cats:DEF_CATS.slice(),directos:DEF_DIRECTOS.slice(),precios:[],productos:[],papelera:[],movs:[],pedidos:[p],igv:18,ir:1,ultimoRespaldo:0};}
+function fresh(){const p=nuevoPedido('Pedido 1');return {v:2,activo:p.id,cats:DEF_CATS.slice(),directos:DEF_DIRECTOS.slice(),precios:[],productos:[],papelera:[],sobrantes:[],movs:[],pedidos:[p],igv:18,ir:1,ultimoRespaldo:0};}
 function norm(j){
-  j.productos=(j.productos||[]).map(x=>({otros:0,...x})); j.papelera=j.papelera||[]; j.precios=j.precios||[]; j.movs=j.movs||[];
+  j.productos=(j.productos||[]).map(x=>({otros:0,...x})); j.papelera=j.papelera||[];j.sobrantes=j.sobrantes||[]; j.precios=j.precios||[]; j.movs=j.movs||[];
   j.cats=j.cats||DEF_CATS.slice(); j.directos=j.directos||DEF_DIRECTOS.slice(); if(j.igv==null)j.igv=18; if(j.ir==null)j.ir=1;
   j.pedidos.forEach(p=>{p.lineas=p.lineas||[];p.extrasPaul=p.extrasPaul||[];p.otrosPrev=p.otrosPrev||0;p.telas=p.telas||[];if(p.costoConIgv===undefined)p.costoConIgv=true;if(p.detr==null)p.detr=3;});
   return j;
@@ -240,24 +240,30 @@ function proyTotHtml(p){
 /* ===== Merma de tela: lo comprado menos lo que usan las filas ===== */
 /* las telas salen de los gastos del pedido con categoría «Tela» y metros; misma descripción = misma tela */
 const MAT=[{cat:'Tela',sel:'tn',uso:'metraje'},{cat:'Fibra',sel:'fn',uso:'fibraM'}];
-function telasPed(p,cat){const g={};movsDe(p.id).filter(m=>m.tipo==='gasto'&&m.cat===(cat||'Tela')).forEach(m=>{const k=(m.concepto||'tela').trim().toLowerCase(),x=g[k]=g[k]||{id:k,nombre:m.concepto||'Tela',metros:0,total:0,rollos:0,sin:0,n:0};x.n++;x.total=r2(x.total+m.monto);if(num(m.metros)>0){x.metros+=num(m.metros);x.rollos+=num(m.rollos);}else x.sin++;});return Object.values(g);}
-function mermaCalc(p){return MAT.flatMap(M=>telasPed(p,M.cat).map(t=>{const met=num(t.metros),tot=num(t.total),pm=met?tot/met:0,usado=r2(sum(p.lineas.filter(l=>l[M.sel]===t.id).map(l=>num(l.cant)*num(l[M.uso])))),m=r2(met-usado),ro=num(t.rollos);return {cat:M.cat,t,met,tot,pm,usado,m,mSol:r2(m*pm),pct:met?m/met:0,real:usado?tot/usado:0,mr:ro&&met?met/ro:0};}));}
+function telasPed(p,cat){const g={};movsDe(p.id).filter(m=>m.tipo==='gasto'&&m.cat===(cat||'Tela')).forEach(m=>{const k=(m.concepto||'tela').trim().toLowerCase(),x=g[k]=g[k]||{id:k,nombre:m.concepto||'Tela',metros:0,total:0,rollos:0,sin:0,n:0};x.n++;x.total=r2(x.total+m.monto);if(num(m.metros)>0){x.metros+=num(m.metros);x.rollos+=num(m.rollos);}else x.sin++;});
+  const out=Object.values(g),c=cat||'Tela',M=MAT.find(z=>z.cat===c);
+  (S.sobrantes||[]).filter(s=>s.cat===c&&s.pedido!==p.id).forEach(s=>{const usado=sum(S.pedidos.filter(q=>q.id!==p.id&&q.id!==s.pedido).flatMap(q=>q.lineas.filter(l=>l[M.sel]==='s:'+s.id).map(l=>num(l.cant)*num(l[M.uso]))));const disp=r2(s.metros-usado);if(disp<=0)return;out.push({id:'s:'+s.id,nombre:'Sobrante de '+((S.pedidos.find(q=>q.id===s.pedido)||{}).nombre||'otro pedido')+' · '+s.nombre,metros:disp,total:r2(disp*s.pm),rollos:0,sin:0,n:1,esSob:true});});
+  return out;}
+function mermaCalc(p){return MAT.flatMap(M=>telasPed(p,M.cat).map(t=>{const met=num(t.metros),tot=num(t.total),pm=met?tot/met:0,usado=r2(sum(p.lineas.filter(l=>l[M.sel]===t.id).map(l=>num(l.cant)*num(l[M.uso])))),m=r2(met-usado),ro=num(t.rollos);return {cat:M.cat,t,met,tot,pm,usado,m,mSol:r2(m*pm),pct:met?m/met:0,real:usado?tot/usado:0,mr:ro&&met?met/ro:0,...extraMerma(p,M,t,m)};}));}
+function extraMerma(p,M,t,m){const piezas=[];if(m>0)p.lineas.filter(l=>l[M.sel]===t.id&&num(l[M.uso])>0).forEach(l=>{const n=Math.floor(m/num(l[M.uso])+1e-9);if(n>=1&&l.producto&&!piezas.some(z=>z.nombre===l.producto))piezas.push({nombre:l.producto,n,u:num(l[M.uso])});});const sb=t.esSob?null:(S.sobrantes||[]).find(s=>s.pedido===p.id&&s.cat===M.cat&&s.key===t.id);return {piezas,sb,res:sb?Math.min(sb.metros,Math.max(0,m)):0,esSob:!!t.esSob};}
 function mermaResHtml(x){
   if(!x.met)return '<span class="mut">A esta compra le faltan los metros: toca el gasto y anótalos.</span>';
   const n=(v)=>(Math.round(v*100)/100).toLocaleString('es-PE');
   return `<div class="sum-line"><span>Precio real por metro</span><b>${money(x.pm)}</b></div><div class="sum-line"><span>Se usará en los productos</span><b>${n(x.usado)} m${x.mr?` (≈ ${n(x.usado/x.mr)} rollos)`:''}</b></div>
-  ${x.m>=0?`<div class="sum-line tot"><span>Sobrará (merma)</span><b>${n(x.m)} m · ${money(x.mSol)}</b></div><div class="mut">Es el ${Math.round(x.pct*100)}% de lo que compraste${x.mr?` (≈ ${n(x.m/x.mr)} rollos de ${n(x.mr)} m)`:''}.${x.usado?` Te sale en realidad a ${money(x.real)} por metro usado.`:''}</div>`
+  ${x.m>=0?`<div class="sum-line tot"><span>Sobrará (merma)</span><b>${n(x.m)} m · ${money(x.mSol)}</b></div><div class="mut">Es el ${Math.round(x.pct*100)}% de lo que compraste${x.mr?` (≈ ${n(x.m/x.mr)} rollos de ${n(x.mr)} m)`:''}.${x.usado?` Te sale en realidad a ${money(x.real)} por metro usado.`:''}</div>
+  ${x.piezas.length?`<div class="mut" style="margin-top:6px">Con lo que sobra salen ≈ ${x.piezas.slice(0,4).map(z=>`<b>${z.n}</b> × ${esc(z.nombre)} (${n(z.u)} m c/u)`).join(' o ')}.</div>`:''}
+  ${x.m>0&&!x.esSob?(x.sb?`<div class="mut" style="margin-top:8px">✔ Guardado para otro pedido: <b>${n(x.res)} m · ${money(x.res*x.pm)}</b> · <a href="#" data-a="quitarSob" data-v="${x.sb.id}" style="color:var(--acc-d);font-weight:700">Quitar</a></div>`:`<button class="btn sec sm" style="margin-top:8px" data-a="guardarSob" data-v="${esc(x.cat+'|'+x.t.id)}">Guardar el sobrante para otro pedido</button>`):''}`
   :`<div class="sum-line tot"><span>Te faltan</span><b class="neg">${n(-x.m)} m · ${money(-x.mSol)}</b></div><div class="mut">Las filas usan más tela de la que compraste.</div>`}`;
 }
 function mermaTotHtml(p){
-  const ms=mermaCalc(p).filter(x=>x.met&&x.m>0),s=r2(sum(ms.map(x=>x.mSol)));if(!s)return '';
+  const ms=mermaCalc(p).filter(x=>x.met&&x.m>0&&!x.esSob),s=r2(sum(ms.map(x=>Math.max(0,x.m-x.res)*x.pm)));if(!s)return '';
   const sin=s/(p.costoConIgv!==false?1+S.igv/100:1),g=proy(p).gan;
-  return `<div class="mut" style="margin-top:8px">La tabla solo cuenta la tela que se usa. Si la merma no se reaprovecha, la ganancia de la tabla baja de ${money(g)} a <b>${money(g-sin)}</b>.</div>`;
+  return `<div class="mut" style="margin-top:8px">La tabla solo cuenta la tela que se usa. Si lo que sobra (sin contar lo guardado para otro pedido) no se reaprovecha, la ganancia de la tabla baja de ${money(g)} a <b>${money(g-sin)}</b>.</div>`;
 }
 function mermaHtml(p){
   const xs=mermaCalc(p);
   return `<h2>Tela y fibra: merma</h2><div class="intro">Sale de tus gastos: al anotar una compra con categoría <b>Tela</b> o <b>Fibra</b>, pon los rollos y los metros por rollo. En cada producto elige qué tela y qué fibra usa y cuántos metros de fibra lleva, y aquí verás cuánto sobra. Si compras lo mismo varias veces, usa la misma descripción y se suman.</div>
-  ${xs.length?xs.map(x=>`<div class="card"><div class="sum-line"><span><b>${esc(x.t.nombre)}</b> <span class="tag in">${x.cat}</span><br><small class="mut">${x.t.n} compra${x.t.n>1?'s':''}${x.t.sin?` · ${x.t.sin} sin metros`:''}</small></span><b>${money(x.tot)}</b></div><div id="mr-${x.cat}-${x.t.id}" style="margin-top:10px">${mermaResHtml(x)}</div></div>`).join(''):`<div class="empty">Aún no hay compras de tela ni de fibra en este pedido.</div>`}
+  ${xs.length?xs.map(x=>`<div class="card"><div class="sum-line"><span><b>${esc(x.t.nombre)}</b> <span class="tag in">${x.cat}</span><br><small class="mut">${x.t.esSob?'Sobrante guardado de otro pedido':`${x.t.n} compra${x.t.n>1?'s':''}${x.t.sin?` · ${x.t.sin} sin metros`:''}`}</small></span><b>${money(x.tot)}</b></div><div id="mr-${x.cat}-${x.t.id}" style="margin-top:10px">${mermaResHtml(x)}</div></div>`).join(''):`<div class="empty">Aún no hay compras de tela ni de fibra en este pedido.</div>`}
   <button class="btn sec" data-a="anotarTela">+ Anotar compra de tela o fibra</button><div id="mermaTot">${mermaTotHtml(p)}</div>`;
 }
 function refrescarMerma(){const p=ped();mermaCalc(p).forEach(x=>{const n=document.getElementById('mr-'+x.cat+'-'+x.t.id);if(n)n.innerHTML=mermaResHtml(x);});const t=document.getElementById('mermaTot');if(t)t.innerHTML=mermaTotHtml(p);}
@@ -638,6 +644,8 @@ const A={
   },
   /* tabla de productos */
   addLinea(){modalAddLinea();},
+  guardarSob(v){const i=v.indexOf('|'),cat=v.slice(0,i),key=v.slice(i+1),p=ped(),x=mermaCalc(p).find(z=>z.cat===cat&&z.t.id===key);if(!x||x.m<=0)return;S.sobrantes=(S.sobrantes||[]).filter(s=>!(s.pedido===p.id&&s.cat===cat&&s.key===key));S.sobrantes.push({id:uid(),cat,key,nombre:x.t.nombre,metros:x.m,pm:x.pm,pedido:p.id,fecha:hoy()});save();render();toast('Sobrante guardado: sale como disponible en tus otros pedidos');},
+  quitarSob(id){S.sobrantes=(S.sobrantes||[]).filter(s=>s.id!==id);save();render();},
   anotarTela(){F=newForm();F.cat='Tela';T='anotar';render();window.scrollTo(0,0);},
   addLineaDe(id){const x=S.productos.find(z=>z.id===id);ped().lineas.push(x?{id:uid(),producto:x.nombre,cant:1,tela:x.tela||0,metraje:x.metraje||0,otros:x.otros||0,mo:x.mo||0,venta:x.venta||0}:{id:uid(),producto:'',cant:1,tela:0,metraje:0,otros:0,mo:0,venta:0});save();cerrar();render();},
   delLinea(id){const p=ped(),l=p.lineas.find(x=>x.id===id),i=p.lineas.indexOf(l);p.lineas.splice(i,1);save();render();toast('Producto quitado de la tabla',()=>{p.lineas.splice(i,0,l);save();render();});},
@@ -787,8 +795,8 @@ function tablasSheets(){
   meses.forEach(mes=>{const d=igvDatos(mes),pend=d.igvV-d.igvC-d.detr;igv.push([MESES[+mes.slice(5)-1]+' '+mes.slice(0,4),r2(d.ventas),r2(d.igvV),r2(d.compras),r2(d.igvC),r2(d.detr),r2(Math.max(0,pend)),r2(Math.max(0,-pend))]);});
   const prod=[['Producto','Tela S/ por m','Metros','Otros materiales','Mano de obra','Costo','Costo sin IGV','Precio venta','Ganancia','Margen %']];
   S.productos.forEach(x=>{const k=costoProd(x);prod.push([x.nombre,num(x.tela),num(x.metraje),num(x.otros),num(x.mo),k.costo,r2(k.sinIgv),num(x.venta),r2(k.gan),r2(k.mg*100)]);});
-  const mer=[['Pedido','Material','Compra','Rollos','Metros comprados','Pagado','Precio por metro','Metros usados','Merma (metros)','Merma %','Merma (S/)','Costo real por metro usado']];
-  S.pedidos.forEach(p=>mermaCalc(p).forEach(x=>mer.push([p.nombre,x.cat,x.t.nombre,x.t.rollos?num(x.t.rollos):'',x.met,x.tot,r2(x.pm),x.usado,x.m,r2(x.pct*100),x.mSol,r2(x.real)])));
+  const mer=[['Pedido','Material','Compra','Rollos','Metros comprados','Pagado','Precio por metro','Metros usados','Merma (metros)','Merma %','Merma (S/)','Costo real por metro usado','Guardado para otro pedido (m)']];
+  S.pedidos.forEach(p=>mermaCalc(p).filter(x=>!x.esSob).forEach(x=>mer.push([p.nombre,x.cat,x.t.nombre,x.t.rollos?num(x.t.rollos):'',x.met,x.tot,r2(x.pm),x.usado,x.m,r2(x.pct*100),x.mSol,r2(x.real),r2(x.res)])));
   const pre=[['Material','Precio','Por','Categoría'],...S.precios.map(x=>[x.nombre,num(x.precio),x.unidad,x.cat])];
   return {'Léeme':ley,'Resumen':resumen,'Gastos':gastos,'Proyección':proy_,'Paul':paul,'Merma':mer,'IGV por mes':igv,'Productos':prod,'Precios':pre};
 }
